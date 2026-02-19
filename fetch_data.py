@@ -15,10 +15,46 @@ from sqlalchemy import Table, Column, Integer, String, Float, DateTime, MetaData
 engine = get_engine(DB_PATH)
 
 def find_player_by_name(full_name):
-    found = players.find_players_by_full_name(full_name)
-    if not found:
-        raise ValueError(f"No player found for: {full_name}")
-    return found[0]
+    """
+    Very robust player lookup.
+    Handles spacing, case, partial names, and suffixes.
+    """
+    name_clean = full_name.strip().lower()
+
+    # ---------- exact search ----------
+    try:
+        found = players.find_players_by_full_name(full_name)
+        if found:
+            return found[0]
+    except Exception:
+        pass
+
+    # ---------- load all players ----------
+    all_players = players.get_players()
+
+    # ---------- substring match ----------
+    for p in all_players:
+        if name_clean in p["full_name"].lower():
+            return p
+
+    # ---------- word match ----------
+    parts = name_clean.split()
+
+    for p in all_players:
+        pname = p["full_name"].lower()
+        if all(part in pname for part in parts):
+            return p
+
+    # ---------- last resort: remove suffixes ----------
+    suffixes = [" jr.", " sr.", " ii", " iii", " iv"]
+    for p in all_players:
+        pname = p["full_name"].lower()
+        for s in suffixes:
+            pname = pname.replace(s, "")
+        if name_clean in pname:
+            return p
+
+    raise ValueError(f"No player found for: {full_name}")
 
 def fetch_player_game_log(player_id, season=SEASON, recent_games=None):
     df = playergamelog.PlayerGameLog(player_id=player_id, season=season).get_data_frames()[0]
