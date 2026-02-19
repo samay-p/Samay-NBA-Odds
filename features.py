@@ -1,5 +1,4 @@
 # features.py
-# Read player game logs from DB, compute rolling windows & minutes distributions
 import pandas as pd
 import numpy as np
 from db import get_engine, read_table
@@ -48,7 +47,7 @@ def ppm_distribution(df, stat='PTS', last_n=20):
 def dnp_probability(df, last_n=30):
     recent = df['MIN'].tail(last_n)
     zeros = (recent == 0).sum()
-    p = zeros / max(1, len(recent))
+    p = (zeros / max(1, len(recent)))
     return min(max(p, 0.0), 0.9)
 
 def get_truncated_normal_samples(mu, sd, lower, upper, size):
@@ -58,71 +57,48 @@ def get_truncated_normal_samples(mu, sd, lower, upper, size):
     return truncnorm.rvs(a, b, loc=mu, scale=sd, size=size)
 
 def load_team_stats(engine):
-    df = read_table(engine, 'team_stats')
-    if df is None:
-        raise RuntimeError("team_stats table not found. Run fetch_and_store_team_defense() first.")
-    return df
-
-def parse_opponent_from_matchup(matchup):
-    if not isinstance(matchup, str):
-        return None
-    m = re.search(r'([A-Z]{2,3})\s*(?:@|vs)\s*([A-Z]{2,3})', matchup)
-    if m:
-        return m.group(2)
-    m2 = re.search(r'([A-Z]{3})$', matchup.strip())
-    if m2:
-        return m2.group(1)
-    return None
+    tdf = read_table(engine, 'team_stats')
+    if tdf is None:
+        raise RuntimeError("team_stats table not found in DB. Run fetch_and_store_team_defense() first.")
+    return tdf
 
 def opponent_def_multiplier(upcoming_opp, engine):
     tdf = load_team_stats(engine)
     upcoming_opp = (upcoming_opp or "").upper().strip()
-    league_def = float(tdf['DEF_RATING'].mean()) if 'DEF_RATING' in tdf.columns else 100.0
+    league_def = float(tdf['DEF_RATING'].astype(float).mean())
     opp_row = None
     if 'TEAM_ABBREVIATION' in tdf.columns:
-        mask = tdf['TEAM_ABBREVIATION'].str.upper() == upcoming_opp
+        mask = tdf['TEAM_ABBREVIATION'].astype(str).str.upper() == upcoming_opp
         if mask.any():
             opp_row = tdf[mask].iloc[0]
     if opp_row is None and 'TEAM_NAME' in tdf.columns:
-        mask = tdf['TEAM_NAME'].str.upper().str.contains(upcoming_opp)
+        mask = tdf['TEAM_NAME'].astype(str).str.upper().str.contains(upcoming_opp)
         if mask.any():
             opp_row = tdf[mask].iloc[0]
     if opp_row is None:
         return 1.0
     opp_def = float(opp_row['DEF_RATING'])
     mul = opp_def / league_def if league_def > 0 else 1.0
-    return max(0.7, min(1.3, mul))
+    mul = max(0.7, min(1.3, mul))
+    return mul
 
 def opponent_3pt_multiplier(upcoming_opp, engine):
-    """
-    Use exact columns from updated team_stats table:
-    OPP_FGM3 = opponent 3PT made
-    OPP_FGA3 = opponent 3PT attempted
-    OPP_FG3_PCT = opponent 3PT %
-    """
     tdf = load_team_stats(engine)
     upcoming_opp = (upcoming_opp or "").upper().strip()
-
-    # find opponent row
+    league_avg = float(tdf['FG3_PCT'].astype(float).mean())
     opp_row = None
     if 'TEAM_ABBREVIATION' in tdf.columns:
-        mask = tdf['TEAM_ABBREVIATION'].str.upper() == upcoming_opp
+        mask = tdf['TEAM_ABBREVIATION'].astype(str).str.upper() == upcoming_opp
         if mask.any():
             opp_row = tdf[mask].iloc[0]
     if opp_row is None and 'TEAM_NAME' in tdf.columns:
-        mask = tdf['TEAM_NAME'].str.upper().str.contains(upcoming_opp)
+        mask = tdf['TEAM_NAME'].astype(str).str.upper().str.contains(upcoming_opp)
         if mask.any():
             opp_row = tdf[mask].iloc[0]
     if opp_row is None:
         print("No opponent 3PT stat found, using neutral multiplier 1.0")
         return 1.0
-
-    # use OPP_FG3_PCT for multiplier
-    if 'OPP_FG3_PCT' not in tdf.columns:
-        print("No opponent 3PT stat found, using neutral multiplier 1.0")
-        return 1.0
-
-    league_avg = float(tdf['OPP_FG3_PCT'].mean())
-    opp_stat = float(opp_row['OPP_FG3_PCT'])
+    opp_stat = float(opp_row['FG3_PCT'])
     mul = opp_stat / league_avg if league_avg > 0 else 1.0
-    return max(0.7, min(1.3, mul))
+    mul = max(0.7, min(1.3, mul))
+    return mul
