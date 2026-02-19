@@ -11,7 +11,6 @@ from config_example import DB_PATH, SEASON
 from tqdm import tqdm
 from sqlalchemy import text
 from sqlalchemy import Table, Column, Integer, String, Float, DateTime, MetaData
-import sqlite3
 
 engine = get_engine(DB_PATH)
 
@@ -25,10 +24,8 @@ def fetch_player_game_log(player_id, season=SEASON, recent_games=None):
     """
     Fetches player game logs for the requested season, adds a 3PT column,
     normalizes minutes, ignores games with 0 minutes, optionally limits to
-    recent N games, keeps important columns, and stores the logs in SQLite.
-    Returns a pandas DataFrame.
+    recent N games, keeps important columns.
     """
-    # fetch the logs
     df = playergamelog.PlayerGameLog(player_id=player_id, season=season).get_data_frames()[0]
 
     if df.empty:
@@ -37,7 +34,7 @@ def fetch_player_game_log(player_id, season=SEASON, recent_games=None):
     # convert GAME_DATE to datetime
     df['GAME_DATE'] = pd.to_datetime(df['GAME_DATE'], errors='coerce')
 
-    # normalize MIN column into minutes as float (e.g., '36:45' → 36.75)
+    # normalize MIN column into float minutes
     def parse_min(x):
         try:
             if isinstance(x, str) and ":" in x:
@@ -49,30 +46,26 @@ def fetch_player_game_log(player_id, season=SEASON, recent_games=None):
 
     df['MIN'] = df['MIN'].apply(parse_min)
 
-    # ignore games where player didn't play (MIN == 0)
+    # ignore games with MIN == 0
     df = df[df['MIN'] > 0]
 
-    # optionally only use the most recent N games
+    # optionally limit to recent games
     if recent_games is not None:
         df = df.sort_values('GAME_DATE', ascending=False).head(recent_games)
 
-    # add '3PT' column for simulator
-    if 'FG3M' in df.columns:
-        df['3PT'] = df['FG3M']
-    else:
-        df['3PT'] = 0
+    # add 3PT column
+    df['3PT'] = df.get('FG3M', 0)
 
-    # ensure GAME_ID exists and is string
+    # ensure GAME_ID exists
     if 'GAME_ID' not in df.columns:
         df['GAME_ID'] = [f"unknown_{i}" for i in range(len(df))]
     else:
-        # fill missing GAME_IDs with unique strings
         df['GAME_ID'] = df['GAME_ID'].fillna('').astype(str)
         for i, val in enumerate(df['GAME_ID']):
             if val.strip() == '':
                 df.at[i, 'GAME_ID'] = f"unknown_{i}"
 
-    # keep only important columns
+    # keep only relevant columns
     keepcols = [
         'GAME_ID','GAME_DATE','MATCHUP','WL','MIN','PTS','REB','AST',
         'FGM','FGA','FG3M','FG3A','FTA','OREB','DREB','STL','BLK','TOV','3PT'
@@ -120,7 +113,7 @@ def store_player_logs(player_name, recent_games=None):
         Column('player_name', String),
         extend_existing=True
     )
-    metadata.create_all(engine)  # creates table if it doesn't exist
+    metadata.create_all(engine)
 
     # delete previous rows for this player
     with engine.begin() as conn:
@@ -131,15 +124,16 @@ def store_player_logs(player_name, recent_games=None):
     print(f"Stored {len(df)} game logs for {player_name}")
 
 def fetch_and_store_team_defense(season=SEASON):
-    # LeagueDashTeamStats returns team-level stats
     tdf = leaguedashteamstats.LeagueDashTeamStats(
         season=season, per_mode_detailed='PerGame'
     ).get_data_frames()[0]
 
-    # pick whatever defensive columns exist
-    keep = [c for c in tdf.columns if any(x in c for x in ['TEAM_ID','TEAM_NAME','PTS_ALLOW','DEF_RATING'])]
-    if not keep:
-        keep = list(tdf.columns)
+    # Keep relevant columns including 3PT allowed stats
+    keep = [c for c in tdf.columns if c in [
+        'TEAM_ID','TEAM_NAME','TEAM_ABBREVIATION',
+        'DEF_RATING','PTS_ALLOW',
+        'OPP_FGM3','OPP_FGA3','OPP_FG3_PCT'
+    ]]
     df = tdf[keep].copy()
     df_to_table(df, engine, 'team_stats', if_exists='replace')
     print("Stored team defensive stats")
