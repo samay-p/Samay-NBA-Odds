@@ -1,0 +1,5 @@
+# python run_player_prop.py --player "Stephen Curry" --prop 3pt --line 4.5 --odds -120 --odds_type american --upcoming_opp LAL
+
+OUTPUTS:
+
+EV = expected value for a bet. Kelly fraction = recommended bet size based on edge.
